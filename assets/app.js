@@ -61,9 +61,13 @@ function fallSpeedAt(spawnSec){
 // directly from its index, not stored in an array), so gameplay never stalls
 // no matter how long a round runs, and the hourglass cadence stays exactly
 // fixed regardless of how many danger obstacles have spawned.
+// Keep one conservative boundary index; older objects are past EXIT_Y even at minimum speed.
+function firstVisibleIndex(elapsedSec, firstSpawn, gap){
+  return Math.max(0, Math.floor((elapsedSec-(EXIT_Y+35)/BASE_FALL_SPEED-firstSpawn)/gap));
+}
 function stepObstacles(seed, elapsedSec, processed, currentLane, onHit){
   const visible = [];
-  for(let i=0; FIRST_DANGER_AT+i*DANGER_GAP<=elapsedSec; i++){
+  for(let i=firstVisibleIndex(elapsedSec,FIRST_DANGER_AT,DANGER_GAP); FIRST_DANGER_AT+i*DANGER_GAP<=elapsedSec; i++){
     const spawnSec = FIRST_DANGER_AT+i*DANGER_GAP;
     const y = -35 + fallSpeedAt(spawnSec)*(elapsedSec-spawnSec);
     if(y > EXIT_Y) continue;
@@ -75,7 +79,7 @@ function stepObstacles(seed, elapsedSec, processed, currentLane, onHit){
       if(lane===currentLane) onHit("obstacle");
     }
   }
-  for(let i=0; FIRST_HOURGLASS_AT+i*HOURGLASS_GAP<=elapsedSec; i++){
+  for(let i=firstVisibleIndex(elapsedSec,FIRST_HOURGLASS_AT,HOURGLASS_GAP); FIRST_HOURGLASS_AT+i*HOURGLASS_GAP<=elapsedSec; i++){
     const spawnSec = FIRST_HOURGLASS_AT+i*HOURGLASS_GAP;
     const y = -35 + fallSpeedAt(spawnSec)*(elapsedSec-spawnSec);
     if(y > EXIT_Y) continue;
@@ -87,7 +91,7 @@ function stepObstacles(seed, elapsedSec, processed, currentLane, onHit){
       if(lane===currentLane) onHit("hourglass");
     }
   }
-  for(let i=0;12+i*12<=elapsedSec;i++){
+  for(let i=firstVisibleIndex(elapsedSec,12,12);12+i*12<=elapsedSec;i++){
     const spawnSec=12+i*12,y=-35+fallSpeedAt(spawnSec)*(elapsedSec-spawnSec),lane=Math.floor(seededValue(seed*2+3,i)*3),type=seededValue(seed*2+4,i)<.5?'star':'shield';
     if(y>EXIT_Y)continue;visible.push({lane,y,type});const key='e'+i;if(y>=JUDGE_Y&&!processed.has(key)){processed.add(key);if(lane===currentLane)onHit(type)}
   }
