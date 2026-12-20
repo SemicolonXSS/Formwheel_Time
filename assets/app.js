@@ -313,6 +313,8 @@ function watchLeaderboard(){
     $("leaderboard").innerHTML=`<table><thead><tr><th>순위</th><th>닉네임</th><th>기록</th></tr></thead><tbody>`+
       vals.map((v,i)=>`<tr><td class="rank">${medal(i)||(i+1)}</td><td>${escapeHtml(v.name)}</td><td>${Number(v.seconds).toFixed(2)}초</td></tr>`).join("")+
       `</tbody></table>`;
+  },()=>{
+    $("leaderboard").innerHTML='<p class="muted">순위표를 불러오지 못했습니다. 잠시 후 다시 시도해주세요.</p>';
   });
 }
 watchLeaderboard();
