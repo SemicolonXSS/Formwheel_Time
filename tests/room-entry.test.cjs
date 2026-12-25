@@ -1,0 +1,37 @@
+'use strict';
+// Run the real entry-point module against isolated DOM/Firebase doubles. No network.
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const root=path.resolve(__dirname,'..'),html=fs.readFileSync(path.join(root,'index.html'),'utf8');
+assert.match(html,/<script type="module" src="\.\/assets\/app\.js(?:\?[^" ]*)?"><\/script>/);
+const source=fs.readFileSync(path.join(root,'assets/app.js'),'utf8').replace(/^import\s[\s\S]*?from\s+"[^"]+";\n/gm,'');
+const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}};
+function boot(options={}){
+ const elements=new Map(),calls=[],alerts=[];let seq=0,code=0;
+ const hiddenIds=new Set(['battleSetup','lobby','leaveRoom','hostControls','gameCard']);
+ const el=id=>{if(!elements.has(id)){
+  const set=new Set(hiddenIds.has(id)?['hidden']:[]);elements.set(id,{id,disabled:false,value:id==='nickname'?'Tester':id==='roomCode'?'123456':'',textContent:id==='roomCodeDisplay'?'-':'',innerHTML:'',classList:{contains:k=>set.has(k),add:k=>set.add(k),remove:k=>set.delete(k),toggle(k,flag){const on=flag===undefined?!set.has(k):flag;on?set.add(k):set.delete(k);return on}}});
+ }return elements.get(id)};
+ const snap=value=>({exists:()=>value!=null,val:()=>value});
+ const ctx={console:{error(){},warn(){},log(){}},document:{getElementById:el,querySelectorAll:()=>[],body:{}},window:{addEventListener(){},scrollTo(){},FormwheelUI:{}},localStorage:{getItem:()=>null,setItem(){}},alert:x=>alerts.push(x),crypto:{getRandomValues(a){a[0]=++code;return a},randomUUID(){return (++seq).toString(16).padEnd(32,'0')}},initializeApp:x=>x,getDatabase:()=>({}),ref:(_,value)=>value,serverTimestamp:()=>123,
+  get:async p=>{calls.push(['get',p]);return options.get?options.get(p):snap({meta:{status:'waiting',hostId:'host'},players:{host:{name:'Host'}}})},
+  set:async(p,v)=>{calls.push(['set',p,v]);return options.set?.(p,v)},
+  remove:p=>{calls.push(['remove',p]);return options.remove?options.remove(p):Promise.resolve()},
+  onDisconnect:p=>({remove:async()=>{calls.push(['disconnect',p]);return options.disconnect?.(p)}}),
+  onValue:(p,cb)=>{calls.push(['subscribe',p]);return ()=>calls.push(['unsubscribe',p])},setInterval:()=>0,clearInterval(){},setTimeout,clearTimeout};
+ vm.createContext(ctx);vm.runInContext(source,ctx);el('battleMode').onclick();
+ const state=()=>JSON.parse(vm.runInContext('JSON.stringify({room,playerId,isHost,mode})',ctx));
+ return {el,calls,alerts,state,snap,create:()=>el('createRoom').onclick(),join:()=>el('joinRoom').onclick()};
+}
+function idle(h){assert.deepEqual(h.state(),{room:'',playerId:'',isHost:false,mode:'battle'});assert.equal(h.el('roomCodeDisplay').textContent,'-');assert.equal(h.el('lobby').classList.contains('hidden'),true);assert.equal(h.el('createRoom').disabled,false);assert.equal(h.el('joinRoom').disabled,false)}
+const ops=(h,method)=>h.calls.filter(c=>c[0]===method);
+test('340-B2: failed create write leaves code, globals and lobby unchanged',async()=>{const h=boot({set:async()=>{throw Error('permission denied')}});await h.create();idle(h);assert.equal(h.el('roomCode').value,'123456');assert.match(h.el('roomActionStatus').textContent,/실패/);assert.equal(ops(h,'disconnect').length,0)});
+test('340-B3: invalid joins leave state untouched without reads or writes',async()=>{const h=boot();h.el('roomCode').value='12';await h.join();idle(h);assert.equal(ops(h,'get').length,0);assert.equal(ops(h,'set').length,0)});
+test('340-B3: denied join lookup returns user-facing errors and unlocks retry',async()=>{const h=boot({get:async()=>{throw Error('network')}});await h.join();idle(h);assert.match(h.el('roomActionStatus').textContent,/실패/);assert.equal(ops(h,'set').length,0)});
+test('340-B3: missing or already-started rooms do not mutate global state',async()=>{for(const value of [null,{meta:{status:'playing'}}]){const h=boot({get:async()=>({exists:()=>value!==null,val:()=>value})});await h.join();idle(h);assert.equal(ops(h,'set').length,0)}});
+test('340-B3: failed player write preserves room input and permits a retry',async()=>{let reject=true;const h=boot({set:async()=>{if(reject)throw Error('denied')}});await h.join();idle(h);assert.equal(h.el('roomCode').value,'123456');reject=false;await h.join();assert.equal(h.state().room,'123456');assert.equal(h.state().isHost,false)});
+test('disconnect setup failure cleans only the candidate player, then releases controls',async()=>{for(const method of ['create','join']){const h=boot({disconnect:async()=>{throw Error('disconnect failed')}});await h[method]();idle(h);const write=ops(h,'set')[0],remove=ops(h,'remove');assert.equal(remove.length,1);assert.match(remove[0][1],/^timeRooms\/\d{6}\/players\/p_[a-f0-9]+$/);if(method==='create')assert.equal(remove[0][1].split('/players/')[0],write[1]);else assert.equal(remove[0][1],write[1]);assert.match(h.el('roomActionStatus').textContent,/실패/)}});
+test('create and join share a single in-flight lock; mode cannot change during request',async()=>{const pending=deferred();const h=boot({set:()=>pending.promise});const first=h.create();assert.equal(h.el('createRoom').disabled,true);assert.equal(h.el('joinRoom').disabled,true);assert.equal(h.state().room,'');await h.join();await h.create();h.el('soloMode').onclick();assert.equal(h.state().mode,'battle');assert.equal(ops(h,'set').length,1);pending.resolve();await first;assert.equal(h.state().room,'100001');assert.equal(h.state().isHost,true);assert.equal(h.el('lobby').classList.contains('hidden'),false);assert.equal(h.el('createRoom').disabled,true);assert.equal(h.el('soloMode').disabled,false)});
+test('successful creation publishes the existing payload only after backend acknowledgement',async()=>{const pending=deferred();const h=boot({disconnect:()=>pending.promise});const first=h.create();await Promise.resolve();await Promise.resolve();assert.equal(h.state().room,'');assert.equal(h.el('roomCodeDisplay').textContent,'-');const sent=ops(h,'set')[0][2];assert.deepEqual(Object.keys(sent).sort(),['game','meta','players']);assert.equal(sent.meta.status,'waiting');assert.equal(sent.game.status,'waiting');assert.equal(sent.players[sent.meta.hostId].name,'Tester');pending.resolve();await first;assert.equal(h.state().playerId,sent.meta.hostId);assert.equal(h.el('roomCode').value,'100001');assert.equal(h.el('roomCodeDisplay').textContent,'100001');assert.equal(h.el('hostControls').classList.contains('hidden'),false)});
+test('successful join uses existing player payload and never enables create/join in lobby',async()=>{const h=boot();await h.join();assert.equal(h.state().room,'123456');assert.equal(h.state().isHost,false);const [_,key,p]=ops(h,'set')[0];assert.equal(key,'timeRooms/123456/players/'+h.state().playerId);assert.equal(p.name,'Tester');assert.equal(p.joinedAt,123);assert.equal(h.el('hostControls').classList.contains('hidden'),true);assert.equal(h.el('createRoom').disabled,true);await h.create();await h.join();assert.equal(ops(h,'set').length,1)});
+
+test('leaving clears the entry status and allows a new room without changing prior user input',async()=>{const h=boot();await h.join();assert.match(h.el('roomActionStatus').textContent,/완료/);await h.el('leaveRoom').onclick();idle(h);assert.equal(h.el('roomActionStatus').textContent,'');assert.equal(h.el('roomCode').value,'123456');await h.join();assert.equal(h.state().room,'123456')});
