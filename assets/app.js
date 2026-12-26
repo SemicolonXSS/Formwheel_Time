@@ -105,6 +105,7 @@ let isHost = false;
 let roomUnsub = null;
 let gameUnsub = null;
 let leaderboardUnsub = null;
+let roomActionBusy = false;
 
 let local = {
   lane:1, time:10, alive:false, startedAt:0, elapsed:0,
@@ -124,6 +125,7 @@ $("soloMode").onclick = () => setMode("solo");
 $("battleMode").onclick = () => setMode("battle");
 
 function setMode(m){
+  if(roomActionBusy)return;
   mode=m;
   $("soloMode").classList.toggle("active",m==="solo");
   $("battleMode").classList.toggle("active",m==="battle");
@@ -227,7 +229,7 @@ function spawnConfetti(){
 
 let startingSolo=false;
 async function startSolo(){
-  if(startingSolo)return;clearInterval(soloTimer);local.alive=false;startingSolo=true;try{if(window.FormwheelUI)await FormwheelUI.countdown(3)}finally{startingSolo=false}
+  if(startingSolo||roomActionBusy)return;clearInterval(soloTimer);local.alive=false;startingSolo=true;try{if(window.FormwheelUI)await FormwheelUI.countdown(3)}finally{startingSolo=false}
   mode="solo";$("retryBtn").disabled=false;
   showGame();
   resetArena();
@@ -319,46 +321,74 @@ function watchLeaderboard(){
 }
 watchLeaderboard();
 
+// Keep tentative credentials local until both the write and disconnect hook are acknowledged.
+// The two entry buttons share one lock, even if a click is dispatched programmatically.
+async function runRoomEntry(code,id,host,writePlayer){
+  if(roomActionBusy||room)return;
+  roomActionBusy=true;
+  const controls=["createRoom","joinRoom","soloMode","battleMode"].map($);
+  const wasDisabled=controls.map(button=>button.disabled);
+  controls.forEach(button=>button.disabled=true);
+  const status=$("roomActionStatus")||$("connectionStatus"),beforeInput=$("roomCode").value,beforeDisplay=$("roomCodeDisplay").textContent;
+  const playerRef=ref(db,`timeRooms/${code}/players/${id}`);
+  let acknowledged=false;
+  status.textContent=host?"방 만드는 중…":"방 참가 확인 중…";
+  try{
+    if(!await writePlayer(playerRef))return;
+    acknowledged=true;
+    await onDisconnect(playerRef).remove();
+    room=code;playerId=id;isHost=host;
+    $("roomCode").value=code;
+    $("roomCodeDisplay").textContent=code;
+    enterLobby();
+    status.textContent=room===code?"대기실 연결 완료.":"방이 없어졌습니다. 다시 시도해 주세요.";
+  }catch(error){
+    // Never delete a shared room or another player's record. A confirmed write is
+    // cleaned up best-effort by its unique candidate player path; do not block UI
+    // recovery on a network-dependent cleanup request.
+    if(room===code&&playerId===id){
+      await leaveRoom(false);
+      $("roomCode").value=beforeInput;$("roomCodeDisplay").textContent=beforeDisplay;
+    }
+    if(acknowledged){
+      try{Promise.resolve(remove(playerRef)).catch(()=>console.warn("Time: 참가 기록 정리 확인 실패"));}
+      catch{console.warn("Time: 참가 기록 정리 확인 실패");}
+    }
+    status.textContent=(host?"방 생성 실패":"방 참가 실패")+" · 네트워크 또는 서버 권한을 확인하고 다시 시도해 주세요."+(acknowledged?" 참가 기록 정리를 요청했습니다.":"");
+  }finally{
+    roomActionBusy=false;
+    controls.forEach((button,i)=>button.disabled=i<2?!!room:wasDisabled[i]);
+  }
+}
 async function createRoom(){
+  if(roomActionBusy||room||startingSolo)return;
   const name=($("nickname").value||"").trim().slice(0,12);
   if(!name){alert("닉네임을 입력해주세요.");return}
-  playerId=randomId();
-  room=randomCode();
-  isHost=true;
-  $("roomCode").value=room;
-  $("roomCodeDisplay").textContent=room;
-
-  const roomRef=ref(db,`timeRooms/${room}`);
-  await set(roomRef,{
-    meta:{status:"waiting",hostId:playerId,createdAt:serverTimestamp()},
-    players:{
-      [playerId]:{name,lane:1,time:10,alive:true,ready:true,joinedAt:serverTimestamp()}
-    },
-    game:{status:"waiting"}
+  const id=randomId(),code=randomCode();
+  await runRoomEntry(code,id,true,async()=>{
+    await set(ref(db,`timeRooms/${code}`),{
+      meta:{status:"waiting",hostId:id,createdAt:serverTimestamp()},
+      players:{[id]:{name,lane:1,time:10,alive:true,ready:true,joinedAt:serverTimestamp()}},
+      game:{status:"waiting"}
+    });
+    return true;
   });
-  await onDisconnect(ref(db,`timeRooms/${room}/players/${playerId}`)).remove();
-
-  enterLobby();
 }
 async function joinRoom(){
+  if(roomActionBusy||room||startingSolo)return;
   const name=($("nickname").value||"").trim().slice(0,12);
-  room=($("roomCode").value||"").replace(/\D/g,"").slice(0,6);
+  const code=($("roomCode").value||"").replace(/\D/g,"").slice(0,6);
   if(!name){alert("닉네임을 입력해주세요.");return}
-  if(room.length!==6){alert("6자리 방 코드를 입력해주세요.");return}
-
-  const snap=await get(ref(db,`timeRooms/${room}`));
-  if(!snap.exists()){alert("존재하지 않는 방입니다.");return}
-  const data=snap.val();
-  if(data?.meta?.status!=="waiting"){alert("이미 시작된 방입니다.");return}
-
-  playerId=randomId();
-  isHost=false;
-  await set(ref(db,`timeRooms/${room}/players/${playerId}`),{
-    name,lane:1,time:10,alive:true,ready:true,joinedAt:serverTimestamp()
+  if(code.length!==6){alert("6자리 방 코드를 입력해주세요.");return}
+  const id=randomId();
+  await runRoomEntry(code,id,false,async playerRef=>{
+    const snap=await get(ref(db,`timeRooms/${code}`));
+    if(!snap.exists()){($("roomActionStatus")||$("connectionStatus")).textContent="존재하지 않는 방입니다.";alert("존재하지 않는 방입니다.");return false;}
+    const data=snap.val();
+    if(data?.meta?.status!=="waiting"){($("roomActionStatus")||$("connectionStatus")).textContent="이미 시작된 방입니다.";alert("이미 시작된 방입니다.");return false;}
+    await set(playerRef,{name,lane:1,time:10,alive:true,ready:true,joinedAt:serverTimestamp()});
+    return true;
   });
-  await onDisconnect(ref(db,`timeRooms/${room}/players/${playerId}`)).remove();
-  $("roomCodeDisplay").textContent=room;
-  enterLobby();
 }
 function enterLobby(){
   $("copyCodeStatus").textContent="";
@@ -521,6 +551,8 @@ async function leaveRoom(doConfirm=true){
   if(gameUnsub)gameUnsub();
   roomUnsub=gameUnsub=null;
   room="";playerId="";isHost=false;
+  $("roomCodeDisplay").textContent="-";
+  if($("roomActionStatus"))$("roomActionStatus").textContent="";
   $("lobby").classList.add("hidden");
   $("leaveRoom").classList.add("hidden");
   $("hostControls").classList.add("hidden");

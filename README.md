@@ -21,9 +21,12 @@
 ```sh
 node scripts/check-syntax.cjs
 node tests/regression.test.cjs
+node --test tests/room-entry.test.cjs
+# Playwright 및 Chromium이 설치된 환경에서 선택적으로 실행
+node tests/room-entry.browser.cjs
 ```
 
-첫 검사는 JavaScript 구문과 상대경로 파일 존재를 확인합니다. 모든 앱의 실제 멀티플레이와 운영 권한을 보증하는 검사는 아닙니다.
+첫 검사는 JavaScript 구문과 상대경로 파일 존재를 확인합니다. 방 입장 회귀 테스트는 실제 앱의 방 생성·참가 버튼을 독립된 DOM 및 Firebase 모의 환경에서 실행하며, 운영 Firebase에 접속하지 않습니다. 모든 앱의 실제 멀티플레이와 운영 권한을 보증하는 검사는 아닙니다.
 
 ## 데이터 및 운영 보안
 
