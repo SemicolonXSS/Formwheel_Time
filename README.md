@@ -21,9 +21,12 @@
 ```sh
 node scripts/check-syntax.cjs
 node tests/regression.test.cjs
+node --test tests/room-entry.test.cjs
+# Playwright 및 Chromium이 설치된 환경에서 선택적으로 실행
+node tests/room-entry.browser.cjs
 ```
 
-첫 검사는 JavaScript 구문과 상대경로 파일 존재를 확인합니다. 모든 앱의 실제 멀티플레이와 운영 권한을 보증하는 검사는 아닙니다.
+첫 검사는 JavaScript 구문과 상대경로 파일 존재를 확인합니다. 방 입장 회귀 테스트는 실제 앱의 방 생성·참가 버튼을 독립된 DOM 및 Firebase 모의 환경에서 실행하며, 운영 Firebase에 접속하지 않습니다. 모든 앱의 실제 멀티플레이와 운영 권한을 보증하는 검사는 아닙니다.
 
 ## 데이터 및 운영 보안
 
@@ -52,3 +55,7 @@ node tests/regression.test.cjs
 - 배틀 모드
 
 > 지원 모드와 버튼 이름은 배포 버전에 따라 달라질 수 있습니다.
+
+## 2026-12-27 인증 경로
+
+온라인 기능은 Firebase UID 인증을 사용하고 기존 비인증 방·순위표는 수정하거나 삭제하지 않습니다. 새 방은 `timeRooms/v2`, 새 순위표는 `timeLeaderboard/v2/{uid}`입니다. 이전 이름 기반 순위표는 소유권을 확인할 수 없어 자동 병합하지 않습니다. 방장 시작/종료 전환은 방장 권위 모델이며 클라이언트 측 점수·공격은 자체 신고 기록으로 서버에서 게임 물리를 인증하지 않습니다. 동일 UID의 여러 탭은 동일 온라인 참가자로 간주됩니다.

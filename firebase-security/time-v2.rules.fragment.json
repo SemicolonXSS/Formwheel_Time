@@ -1,0 +1,59 @@
+{
+  "timeRooms": {
+    "v2": {
+      "$code": {
+        ".read": "auth != null && !root.child('formwheelV2/bans').child(auth.uid).exists() && $code.matches(/^[0-9]{6}$/) && (!data.exists() || data.child('meta/status').val() == 'waiting' || data.child('players').child(auth.uid).exists())",
+        ".write": "auth != null && !root.child('formwheelV2/bans').child(auth.uid).exists() && $code.matches(/^[0-9]{6}$/) && newData.exists() && ((!data.exists() && newData.child('meta/hostId').val() == auth.uid && newData.child('meta/status').val() == 'waiting' && newData.child('players').child(auth.uid).exists()) || (data.exists() && data.child('authVersion').val() == 2 && data.child('players').child(auth.uid).exists() && ((data.child('meta/hostId').val() == auth.uid && (data.child('meta/status').val() == 'waiting' || data.child('meta/status').val() == 'finished') && newData.child('meta/status').val() == 'playing' && newData.child('meta/hostId').val() == auth.uid) || ((data.child('meta/hostId').val() == auth.uid || (!data.child('players').child(data.child('meta/hostId').val()).exists() && data.child('players').child(auth.uid).exists() && newData.child('meta/hostId').val() == auth.uid)) && data.child('meta/status').val() == 'playing' && (newData.child('meta/status').val() == 'finished' || (!data.child('players').child(data.child('meta/hostId').val()).exists() && data.child('players').child(auth.uid).exists() && newData.child('meta/hostId').val() == auth.uid && newData.child('meta/status').val() == 'playing')) && newData.child('meta/hostId').val() == auth.uid))))",
+        ".validate": "newData.hasChildren(['authVersion','meta','game']) && newData.child('authVersion').val() == 2",
+        "authVersion": {
+          ".validate": "newData.val() == 2"
+        },
+        "meta": {
+          ".validate": "newData.hasChildren(['status','hostId']) && newData.child('hostId').isString() && (newData.child('status').val() == 'waiting' || newData.child('status').val() == 'playing' || newData.child('status').val() == 'finished')"
+        },
+        "game": {
+          ".validate": "newData.hasChildren(['status']) && (newData.child('status').val() == 'waiting' || newData.child('status').val() == 'playing')"
+        },
+        "players": {
+          "$uid": {
+            ".write": "auth != null && !root.child('formwheelV2/bans').child(auth.uid).exists() && auth.uid == $uid && root.child('timeRooms/v2').child($code).child('authVersion').val() == 2 && (!newData.exists() || data.exists() || root.child('timeRooms/v2').child($code).child('meta/status').val() == 'waiting')",
+            ".validate": "(data.exists() || auth.uid == $uid) && (!data.exists() || auth.uid == $uid || (newData.child('name').val() == data.child('name').val() && newData.child('joinedAt').val() == data.child('joinedAt').val())) && newData.hasChildren(['name','lane','time','alive','ready','joinedAt']) && newData.child('name').isString() && newData.child('name').val().length <= 12 && newData.child('lane').isNumber() && newData.child('lane').val() >= 0 && newData.child('lane').val() <= 2 && newData.child('time').isNumber() && newData.child('time').val() >= 0 && newData.child('time').val() <= 1000000 && newData.child('alive').isBoolean() && newData.child('ready').isBoolean() && newData.child('joinedAt').isNumber()"
+          }
+        },
+        "attacks": {
+          "$attack": {
+            ".write": "auth != null && !root.child('formwheelV2/bans').child(auth.uid).exists() && !data.exists() && newData.exists() && root.child('timeRooms/v2').child($code).child('meta/status').val() == 'playing' && root.child('timeRooms/v2').child($code).child('players').child(auth.uid).child('alive').val() == true && newData.child('from').val() == auth.uid && newData.child('to').val() != auth.uid && root.child('timeRooms/v2').child($code).child('players').child(newData.child('to').val()).child('alive').val() == true && newData.child('round').val() == root.child('timeRooms/v2').child($code).child('game/startedAt').val()",
+            ".validate": "newData.hasChildren(['from','to','at','round']) && newData.child('from').isString() && newData.child('to').isString() && newData.child('at').isNumber() && newData.child('round').isNumber()"
+          }
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    }
+  },
+  "timeLeaderboard": {
+    "v2": {
+      ".read": "auth != null && !root.child('formwheelV2/bans').child(auth.uid).exists()",
+      "$uid": {
+        ".write": "auth != null && !root.child('formwheelV2/bans').child(auth.uid).exists() && $uid == auth.uid && newData.exists() && (!data.exists() || newData.child('seconds').val() > data.child('seconds').val())",
+        ".validate": "newData.hasChildren(['name','seconds','score','updatedAt']) && newData.child('name').isString() && newData.child('name').val().length <= 12 && newData.child('seconds').isNumber() && newData.child('seconds').val() >= 0 && newData.child('seconds').val() <= 86400 && newData.child('score').isNumber() && newData.child('score').val() >= 0 && newData.child('score').val() <= 1000000000 && newData.child('updatedAt').val() == now",
+        "$other": {
+          ".validate": false
+        },
+        "name": {
+          ".validate": true
+        },
+        "seconds": {
+          ".validate": true
+        },
+        "score": {
+          ".validate": true
+        },
+        "updatedAt": {
+          ".validate": true
+        }
+      }
+    }
+  }
+}

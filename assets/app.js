@@ -1,3 +1,4 @@
+import {getAuth, signInAnonymously} from "https://www.gstatic.com/firebasejs/12.1.0/firebase-auth.js";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.1.0/firebase-app.js";
 import {
   getDatabase, ref, set, get, update, onValue, push, remove,
@@ -17,6 +18,13 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 const db = getDatabase(app);
+const auth=getAuth(app);
+let authPending;
+async function onlineUid(){
+  if(auth.currentUser)return auth.currentUser.uid;
+  if(!authPending) authPending=(async()=>{await auth.authStateReady();return auth.currentUser?.uid||(await signInAnonymously(auth)).user.uid;})().finally(()=>{authPending=null});
+  return authPending;
+}
 let serverOffset=0;const serverNow=()=>Date.now()+serverOffset;
 onValue(ref(db,".info/serverTimeOffset"),snap=>serverOffset=Number(snap.val())||0);
 
@@ -105,6 +113,7 @@ let isHost = false;
 let roomUnsub = null;
 let gameUnsub = null;
 let leaderboardUnsub = null;
+let roomActionBusy = false;
 
 let local = {
   lane:1, time:10, alive:false, startedAt:0, elapsed:0,
@@ -124,6 +133,7 @@ $("soloMode").onclick = () => setMode("solo");
 $("battleMode").onclick = () => setMode("battle");
 
 function setMode(m){
+  if(roomActionBusy)return;
   mode=m;
   $("soloMode").classList.toggle("active",m==="solo");
   $("battleMode").classList.toggle("active",m==="battle");
@@ -157,7 +167,7 @@ $("rightBtn").onclick = () => move(1);
 $("retryBtn").onclick=()=>{if(mode==='solo')startSolo();else if(isHost&&battleFinished)hostStartBattle();else $("battleStatus").textContent='배틀 종료 후 방장이 다시 시작할 수 있습니다.'};
 function applyPickup(type){if(type==='hourglass'){local.combo++;local.charge++;local.time+=5;local.points+=100+Math.min(10,local.combo)*20}else if(type==='star'){local.time+=3;local.points+=50}else if(type==='shield'){local.shield=true;local.points+=50}else{local.combo=0;if(local.shield)local.shield=false;else local.time-=3}}
 let attackBusy=false;
-$("attackBtn").onclick=async()=>{if(attackBusy||mode!=='battle'||!local.alive||local.charge<3)return;const target=$("attackTarget").value;if(!target||target===playerId)return;attackBusy=true;const id=crypto.randomUUID(),stamp=local.startedAt;local.charge-=3;try{const result=await runTransaction(ref(db,`timeRooms/${room}`),data=>{if(!data||data.meta?.status!=='playing'||data.game?.startedAt!==stamp||!data.players?.[target]?.alive||!data.players?.[playerId]?.alive)return;data.attacks??={};data.attacks[id]={from:playerId,to:target,at:serverNow(),round:stamp};return data});if(!result.committed)local.charge+=3}catch(e){local.charge+=3;window.FormwheelUI?.error(e)}finally{attackBusy=false;updateTimeStat()}};
+$("attackBtn").onclick=async()=>{if(attackBusy||mode!=='battle'||!local.alive||local.charge<3)return;const target=$("attackTarget").value;if(!target||target===playerId)return;attackBusy=true;const id=crypto.randomUUID(),stamp=local.startedAt;local.charge-=3;try{await set(ref(db,`timeRooms/v2/${room}/attacks/${id}`),{from:playerId,to:target,at:serverTimestamp(),round:stamp});}catch(e){local.charge+=3;window.FormwheelUI?.error(e)}finally{attackBusy=false;updateTimeStat()}};
 
 
 window.addEventListener("keydown", e=>{
@@ -227,7 +237,7 @@ function spawnConfetti(){
 
 let startingSolo=false;
 async function startSolo(){
-  if(startingSolo)return;clearInterval(soloTimer);local.alive=false;startingSolo=true;try{if(window.FormwheelUI)await FormwheelUI.countdown(3)}finally{startingSolo=false}
+  if(startingSolo||roomActionBusy)return;clearInterval(soloTimer);local.alive=false;startingSolo=true;try{if(window.FormwheelUI)await FormwheelUI.countdown(3)}finally{startingSolo=false}
   mode="solo";$("retryBtn").disabled=false;
   showGame();
   resetArena();
@@ -269,7 +279,7 @@ function finishSolo(){
   $("battleStatus").textContent="🏁 기록: "+local.elapsed.toFixed(2)+"초 · "+(Math.floor(local.elapsed*10)+local.points)+"점";
   spawnConfetti();
   if(window.opener && !window.opener.closed)window.opener.postMessage({type:"formwheel-spotlight-result-v1",project:"Time",value:local.elapsed},"https://semicolonxss.github.io");
-  saveLeaderboard(local.elapsed);
+  saveLeaderboard(local.elapsed).catch(e=>window.FormwheelUI?.error(e));
   window.FormwheelUI?.result("⏱️ Solo 결과",local.elapsed.toFixed(2)+"초 · "+(Math.floor(local.elapsed*10)+local.points)+"점",startSolo);
 }
 function move(dir){
@@ -277,7 +287,7 @@ function move(dir){
   local.lane=Math.max(0,Math.min(2,local.lane+dir));
   renderLane();
   if(mode==="battle" && room && playerId){
-    update(ref(db,`timeRooms/${room}/players/${playerId}`),{
+    update(ref(db,`timeRooms/v2/${room}/players/${playerId}`),{
       lane:local.lane,
       actionAt:serverTimestamp()
     });
@@ -290,22 +300,13 @@ async function saveLeaderboard(seconds){
   if(!name)return;
   localStorage.setItem("formwheel_time_name",name);
 
-  const root=ref(db,"timeLeaderboard");
-  const snap=await get(root);
-  const data=snap.exists()?snap.val():{};
-  let existingKey=null, existing=null;
-  for(const [k,v] of Object.entries(data)){
-    if(v && v.name===name){existingKey=k;existing=v;break;}
-  }
-  if(existing && Number(existing.seconds)>=seconds)return;
-
+  const uid=await onlineUid();
   const payload={name,seconds:Number(seconds.toFixed(2)),score:Math.floor(local.elapsed*10)+local.points,updatedAt:serverTimestamp()};
-  if(existingKey) await set(ref(db,`timeLeaderboard/${existingKey}`),payload);
-  else await set(push(root),payload);
+  await runTransaction(ref(db,`timeLeaderboard/v2/${uid}`),existing=>existing&&Number(existing.seconds)>=seconds?undefined:payload,{applyLocally:false});
 }
 function watchLeaderboard(){
   if(leaderboardUnsub) leaderboardUnsub();
-  leaderboardUnsub=onValue(ref(db,"timeLeaderboard"),snap=>{
+  leaderboardUnsub=onValue(ref(db,"timeLeaderboard/v2"),snap=>{
     const vals=Object.values(snap.val()||{}).filter(Boolean)
       .sort((a,b)=>Number(b.seconds)-Number(a.seconds)).slice(0,20);
     if(!vals.length){$("leaderboard").innerHTML='<p class="muted">아직 기록이 없습니다.</p>';return}
@@ -317,48 +318,77 @@ function watchLeaderboard(){
     $("leaderboard").innerHTML='<p class="muted">순위표를 불러오지 못했습니다. 잠시 후 다시 시도해주세요.</p>';
   });
 }
-watchLeaderboard();
+onlineUid().then(watchLeaderboard).catch(()=>{$("leaderboard").textContent="로그인 후 순위표를 다시 확인해 주세요.";});
 
+// Keep tentative credentials local until both the write and disconnect hook are acknowledged.
+// The two entry buttons share one lock, even if a click is dispatched programmatically.
+async function runRoomEntry(code,id,host,writePlayer){
+  if(roomActionBusy||room)return;
+  roomActionBusy=true;
+  const controls=["createRoom","joinRoom","soloMode","battleMode"].map($);
+  const wasDisabled=controls.map(button=>button.disabled);
+  controls.forEach(button=>button.disabled=true);
+  const status=$("roomActionStatus")||$("connectionStatus"),beforeInput=$("roomCode").value,beforeDisplay=$("roomCodeDisplay").textContent;
+  const playerRef=ref(db,`timeRooms/v2/${code}/players/${id}`);
+  let acknowledged=false;
+  status.textContent=host?"방 만드는 중…":"방 참가 확인 중…";
+  try{
+    if(!await writePlayer(playerRef))return;
+    acknowledged=true;
+    await onDisconnect(playerRef).remove();
+    room=code;playerId=id;isHost=host;
+    $("roomCode").value=code;
+    $("roomCodeDisplay").textContent=code;
+    enterLobby();
+    status.textContent=room===code?"대기실 연결 완료.":"방이 없어졌습니다. 다시 시도해 주세요.";
+  }catch(error){
+    // Never delete a shared room or another player's record. A confirmed write is
+    // cleaned up best-effort by its unique candidate player path; do not block UI
+    // recovery on a network-dependent cleanup request.
+    if(room===code&&playerId===id){
+      await leaveRoom(false);
+      $("roomCode").value=beforeInput;$("roomCodeDisplay").textContent=beforeDisplay;
+    }
+    if(acknowledged){
+      try{Promise.resolve(remove(playerRef)).catch(()=>console.warn("Time: 참가 기록 정리 확인 실패"));}
+      catch{console.warn("Time: 참가 기록 정리 확인 실패");}
+    }
+    status.textContent=(host?"방 생성 실패":"방 참가 실패")+" · 네트워크 또는 서버 권한을 확인하고 다시 시도해 주세요."+(acknowledged?" 참가 기록 정리를 요청했습니다.":"");
+  }finally{
+    roomActionBusy=false;
+    controls.forEach((button,i)=>button.disabled=i<2?!!room:wasDisabled[i]);
+  }
+}
 async function createRoom(){
+  if(roomActionBusy||room||startingSolo)return;
   const name=($("nickname").value||"").trim().slice(0,12);
   if(!name){alert("닉네임을 입력해주세요.");return}
-  playerId=randomId();
-  room=randomCode();
-  isHost=true;
-  $("roomCode").value=room;
-  $("roomCodeDisplay").textContent=room;
-
-  const roomRef=ref(db,`timeRooms/${room}`);
-  await set(roomRef,{
-    meta:{status:"waiting",hostId:playerId,createdAt:serverTimestamp()},
-    players:{
-      [playerId]:{name,lane:1,time:10,alive:true,ready:true,joinedAt:serverTimestamp()}
-    },
-    game:{status:"waiting"}
+  let id;try{id=await onlineUid()}catch(e){($("roomActionStatus")||$("connectionStatus")).textContent="Firebase 인증 실패";return} const code=randomCode();
+  await runRoomEntry(code,id,true,async()=>{
+    const created=await runTransaction(ref(db,`timeRooms/v2/${code}`),existing=>existing?undefined:({
+      authVersion:2,meta:{status:"waiting",hostId:id,createdAt:serverTimestamp()},
+      players:{[id]:{name,lane:1,time:10,alive:true,ready:true,joinedAt:serverTimestamp()}},
+      game:{status:"waiting"}
+    }),{applyLocally:false});
+    if(!created.committed)throw Error("room code exists");
+    return true;
   });
-  await onDisconnect(ref(db,`timeRooms/${room}/players/${playerId}`)).remove();
-
-  enterLobby();
 }
 async function joinRoom(){
+  if(roomActionBusy||room||startingSolo)return;
   const name=($("nickname").value||"").trim().slice(0,12);
-  room=($("roomCode").value||"").replace(/\D/g,"").slice(0,6);
+  const code=($("roomCode").value||"").replace(/\D/g,"").slice(0,6);
   if(!name){alert("닉네임을 입력해주세요.");return}
-  if(room.length!==6){alert("6자리 방 코드를 입력해주세요.");return}
-
-  const snap=await get(ref(db,`timeRooms/${room}`));
-  if(!snap.exists()){alert("존재하지 않는 방입니다.");return}
-  const data=snap.val();
-  if(data?.meta?.status!=="waiting"){alert("이미 시작된 방입니다.");return}
-
-  playerId=randomId();
-  isHost=false;
-  await set(ref(db,`timeRooms/${room}/players/${playerId}`),{
-    name,lane:1,time:10,alive:true,ready:true,joinedAt:serverTimestamp()
+  if(code.length!==6){alert("6자리 방 코드를 입력해주세요.");return}
+  let id;try{id=await onlineUid()}catch(e){($("roomActionStatus")||$("connectionStatus")).textContent="Firebase 인증 실패";return}
+  await runRoomEntry(code,id,false,async playerRef=>{
+    const snap=await get(ref(db,`timeRooms/v2/${code}`));
+    if(!snap.exists()){($("roomActionStatus")||$("connectionStatus")).textContent="존재하지 않는 방입니다.";alert("존재하지 않는 방입니다.");return false;}
+    const data=snap.val();
+    if(data?.meta?.status!=="waiting"){($("roomActionStatus")||$("connectionStatus")).textContent="이미 시작된 방입니다.";alert("이미 시작된 방입니다.");return false;}
+    await set(playerRef,{name,lane:1,time:10,alive:true,ready:true,joinedAt:serverTimestamp()});
+    return true;
   });
-  await onDisconnect(ref(db,`timeRooms/${room}/players/${playerId}`)).remove();
-  $("roomCodeDisplay").textContent=room;
-  enterLobby();
 }
 function enterLobby(){
   $("copyCodeStatus").textContent="";
@@ -371,7 +401,7 @@ function enterLobby(){
 }
 function watchRoom(){
   if(roomUnsub)roomUnsub();
-  roomUnsub=onValue(ref(db,`timeRooms/${room}`),snap=>{
+  roomUnsub=onValue(ref(db,`timeRooms/v2/${room}`),snap=>{
     if(!snap.exists()){
       leaveRoom(false);
       return;
@@ -390,14 +420,14 @@ function renderLobby(data){
 }
 async function hostStartBattle(){
   if(!isHost || !room)return;
-  const snap=await get(ref(db,`timeRooms/${room}/players`));
+  const snap=await get(ref(db,`timeRooms/v2/${room}/players`));
   const players=snap.val()||{};
   if(Object.keys(players).length<2){
     if(!confirm("현재 1명입니다. 혼자 테스트로 시작할까요?"))return;
   }
 
   const startedAt=serverNow()+1200;
-  const result=await runTransaction(ref(db,`timeRooms/${room}`),data=>{
+  const result=await runTransaction(ref(db,`timeRooms/v2/${room}`),data=>{
     if(!data)return null;
     if(data.meta?.hostId!==playerId||data.meta.status==='playing')return;
     if(!data.players?.[playerId])return;
@@ -428,7 +458,7 @@ function startBattleClient(data){
   updateTimeStat();
 
   if(gameUnsub)gameUnsub();
-  gameUnsub=onValue(ref(db,`timeRooms/${room}`),snap=>{
+  gameUnsub=onValue(ref(db,`timeRooms/v2/${room}`),snap=>{
     const r=snap.val();
     if(!r)return;
     renderBattlePlayers(r.players||{});
@@ -465,7 +495,7 @@ function battleTick(startedAt){
 }
 function syncMyState(){
   if(!room||!playerId)return;
-  update(ref(db,`timeRooms/${room}/players/${playerId}`),{
+  update(ref(db,`timeRooms/v2/${room}/players/${playerId}`),{
     lane:local.lane,time:Number(Math.max(0,local.time).toFixed(2)),score:Math.floor(local.elapsed*10)+local.points,combo:local.combo,
     alive:local.alive,elapsed:Number(local.elapsed.toFixed(2)),
     updatedAt:serverTimestamp()
@@ -475,7 +505,7 @@ async function finishBattlePlayer(){
   if(!local.alive)return;
   local.alive=false;
   $("stateText").textContent="OUT";
-  await update(ref(db,`timeRooms/${room}/players/${playerId}`),{
+  await update(ref(db,`timeRooms/v2/${room}/players/${playerId}`),{
     lane:local.lane,time:0,alive:false,elapsed:Number(local.elapsed.toFixed(2)),
     finishedAt:serverTimestamp()
   });
@@ -492,11 +522,11 @@ function renderBattlePlayers(players){
 }
 async function checkBattleEnd(){
  if(!room)return;
- await runTransaction(ref(db,`timeRooms/${room}`),data=>{
-  if(!data||data.meta?.status!=="playing")return;
+ await runTransaction(ref(db,`timeRooms/v2/${room}`),data=>{
+  if(!data||data.meta?.status!=="playing"||!data.players?.[playerId]||(data.meta.hostId!==playerId&&data.players?.[data.meta.hostId]))return;
   const players=Object.entries(data.players||{});
   const previousHost=data.meta.hostId;
-  if(!data.players?.[data.meta.hostId])data.meta.hostId=players[0]?.[0]||"";
+  if(!data.players?.[data.meta.hostId])data.meta.hostId=playerId;
   const alive=players.filter(([,p])=>p.alive);
   if(alive.length>1)return data.meta.hostId!==previousHost?data:undefined;
   const winner=alive[0]?.[1]||players.map(([,p])=>p).sort((a,b)=>Number(b.elapsed||0)-Number(a.elapsed||0))[0];
@@ -515,12 +545,14 @@ function renderBattleFinished(data){
 }
 async function leaveRoom(doConfirm=true){
   if(doConfirm && room && playerId){
-    try{await remove(ref(db,`timeRooms/${room}/players/${playerId}`))}catch{}
+    try{await remove(ref(db,`timeRooms/v2/${room}/players/${playerId}`))}catch{}
   }
   if(roomUnsub)roomUnsub();
   if(gameUnsub)gameUnsub();
   roomUnsub=gameUnsub=null;
   room="";playerId="";isHost=false;
+  $("roomCodeDisplay").textContent="-";
+  if($("roomActionStatus"))$("roomActionStatus").textContent="";
   $("lobby").classList.add("hidden");
   $("leaveRoom").classList.add("hidden");
   $("hostControls").classList.add("hidden");

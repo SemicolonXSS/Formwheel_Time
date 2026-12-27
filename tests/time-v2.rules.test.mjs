@@ -1,0 +1,32 @@
+import {initializeTestEnvironment,assertSucceeds,assertFails} from '@firebase/rules-unit-testing';
+import {ref,set,get,update,remove,runTransaction,serverTimestamp} from 'firebase/database';
+import fs from 'node:fs';
+const e=await initializeTestEnvironment({projectId:'demo-fw-time',database:{host:'127.0.0.1',port:Number(process.env.TIME_EMULATOR_PORT||19110),rules:fs.readFileSync(process.env.TIME_FULL_RULES||'rules.json','utf8')}});
+try{
+ const h=e.authenticatedContext('host').database(),g=e.authenticatedContext('guest').database(),o=e.authenticatedContext('other').database(),u=e.unauthenticatedContext().database();
+ const room='timeRooms/v2/123456',player={name:'Tester',lane:1,time:10,alive:true,ready:true,joinedAt:serverTimestamp()};
+ await assertFails(set(ref(u,room),{}));
+ await assertSucceeds(set(ref(h,room),{authVersion:2,meta:{status:'waiting',hostId:'host',createdAt:serverTimestamp()},players:{host:player},game:{status:'waiting'}}));
+ await assertSucceeds(get(ref(g,room)));
+ await assertFails(set(ref(g,room+'/players/fake'),player));
+ await assertSucceeds(set(ref(g,room+'/players/guest'),player));
+ await assertFails(update(ref(g,room+'/meta'),{hostId:'guest'}));
+ await assertFails(update(ref(g,room+'/players/host'),{time:0}));
+ await assertFails(set(ref(o,'timeRooms/123456'),{}));
+ const startedAt=Date.now();
+ await assertSucceeds(runTransaction(ref(h,room),d=>{if(!d)return null;d.meta={status:'playing',hostId:'host',startedAt};d.game={status:'playing',startedAt,roundSeed:1};return d;}));
+ await assertFails(get(ref(o,room)));
+ await assertFails(update(ref(h,room),{'players/guest/time':999}));
+ await assertFails(update(ref(h,room+'/players/guest'),{time:999}));
+ await assertFails(set(ref(o,room+'/players/other'),player));
+ await assertSucceeds(update(ref(g,room+'/players/guest'),{lane:2,time:8}));
+ await assertFails(set(ref(o,room+'/attacks/1'),{from:'guest',to:'host',at:serverTimestamp(),round:startedAt}));
+ await assertSucceeds(set(ref(g,room+'/attacks/2'),{from:'guest',to:'host',at:serverTimestamp(),round:startedAt}));
+ await assertFails(set(ref(g,room+'/attacks/2'),{from:'guest',to:'host',at:serverTimestamp(),round:startedAt}));
+ await assertSucceeds(remove(ref(g,room+'/players/guest')));
+ await assertSucceeds(update(ref(h,room),{meta:{status:'finished',hostId:'host',winnerName:'Tester',finishedAt:serverTimestamp()}}));
+ const rank='timeLeaderboard/v2/host', record={name:'Tester',seconds:12,score:120,updatedAt:serverTimestamp()};
+ await assertSucceeds(set(ref(h,rank),record)); await assertFails(set(ref(g,rank),{...record,seconds:15}));
+ await assertFails(set(ref(h,rank),{...record,seconds:11})); await assertSucceeds(set(ref(h,rank),{...record,seconds:13}));await assertSucceeds(get(ref(g,'timeLeaderboard/v2')));
+ console.log('PASS Time v2 two UID create/join/start/own update/attack/leave/end; deny outsider, impersonation, legacy mutation, leaderboard overwrite and lower score');
+}finally{await e.cleanup()}
