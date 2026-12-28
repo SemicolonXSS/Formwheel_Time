@@ -407,7 +407,10 @@ function watchRoom(){
       return;
     }
     const data=snap.val();
-    isHost=data.meta?.hostId===playerId;renderLobby(data);
+    if(!data.players?.[playerId]){leaveRoom(false);return;}
+    isHost=data.meta?.hostId===playerId;
+    $("hostControls").classList.toggle("hidden",!isHost);
+    renderLobby(data);
     if(data.meta?.status==="playing"){startBattleClient(data);checkBattleEnd().catch(console.error);}
     if(data.meta?.status==="finished") renderBattleFinished(data);
   });
