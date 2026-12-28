@@ -17,6 +17,38 @@
 <link rel="canonical" href="https://semicolonxss.github.io/Formwheel_Time/">
 <meta name="twitter:card" content="summary_large_image">
 <script type="module" src="https://semicolonxss.github.io/Formwheel/shared/direct-visitor.js?v=20261028"></script>
+<style id="fw-arcade-polish-20261228">
+/* Default arcade design only. Equipped Formwheel themes, app state and game rules are unchanged. */
+body:not([data-fw-global-theme]){--arc-bg:#f3f7ff;--arc-panel:#ffffff;--arc-inset:#edf3ff;--arc-line:#c8d8fa;--arc-text:#152546;--arc-muted:#4a5d7e;--arc-accent:#2357da;--arc-action-text:#ffffff;--arc-soft:#e5efff;--arc-danger:#b92d3a;background-color:var(--arc-bg);background-image:radial-gradient(ellipse at 12% 0%,color-mix(in srgb,var(--arc-accent) 12%,transparent),transparent 42%),radial-gradient(ellipse at 95% 7%,color-mix(in srgb,var(--arc-accent) 8%,transparent),transparent 32%);color:var(--arc-text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",system-ui,sans-serif;font-kerning:normal}
+body:not([data-fw-global-theme]) :is(.card,.panel,.menu-card,.mode-card){min-width:0;border:1px solid var(--arc-line);border-radius:20px;background-color:var(--arc-panel);color:var(--arc-text);box-shadow:0 12px 34px #00000016}
+body:not([data-fw-global-theme]) :is(h1,h2,h3){letter-spacing:-.04em;line-height:1.22;overflow-wrap:anywhere}
+body:not([data-fw-global-theme]) :is(.logo,.home,.fw-footer){color:var(--arc-muted)}
+body:not([data-fw-global-theme]) :is(.home,.secondary,.smallBtn,.settingsOpen,.mode-option){background:var(--arc-inset);color:var(--arc-text);border:1px solid var(--arc-line)}
+body:not([data-fw-global-theme]) :is(.primary,button.btn.primary){background:var(--arc-accent);color:var(--arc-action-text);border:1px solid transparent;font-weight:850}
+body:not([data-fw-global-theme]) :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]),select,textarea){background:var(--arc-panel);color:var(--arc-text);border-color:var(--arc-line);min-width:0;max-width:100%}
+body:not([data-fw-global-theme]) :is(input,textarea)::placeholder{color:var(--arc-muted);opacity:.85}
+body:not([data-fw-global-theme]) :is(button,a,input,select,textarea):focus-visible{outline:3px solid var(--arc-accent);outline-offset:3px}
+body:not([data-fw-global-theme]) :is(button,select,input){font-variant-numeric:tabular-nums}
+body:not([data-fw-global-theme]) :is(.fw-footer){border-color:var(--arc-line)}
+body:not([data-fw-global-theme]) #seran-kit{color:#263145}
+body:not([data-fw-global-theme]) #seran-kit button{color:#263145}
+
+body:not([data-fw-global-theme]) .top{background:#fff;border-bottom:1px solid #b4caef}
+body:not([data-fw-global-theme]) .card::before{background:linear-gradient(90deg,#2357da,#67b6ff,#40cdb8)}
+body:not([data-fw-global-theme]) h1{letter-spacing:-.065em}
+body:not([data-fw-global-theme]) :is(.muted,.playerBox .state){color:var(--arc-muted)}
+body:not([data-fw-global-theme]) :is(.status,.playerBox,.stat:not(.danger),.battleRow){background:#eaf1ff;border-color:#c6d8f6;color:#223d69}
+body:not([data-fw-global-theme]) .stat b{color:#234eb7;font-variant-numeric:tabular-nums}
+body:not([data-fw-global-theme]) .stat.danger b{color:#e0473e}
+body:not([data-fw-global-theme]) .mode button.active{background:#2357da;color:#fff}
+body:not([data-fw-global-theme]) .arena{border-color:#7caae8;box-shadow:0 7px 25px #2357da22}
+body:not([data-fw-global-theme]) .playerDot{box-shadow:0 4px 14px #2357da55}
+body:not([data-fw-global-theme]) .controlBtn{background:#244fc0;color:#fff;border:1px solid #143d9d}
+body:not([data-fw-global-theme]) .roomShare{background:#eaf1ff;color:#193d7e}
+
+@media(max-width:600px){body:not([data-fw-global-theme]) :is(.card,.panel,.menu-card,.mode-card){border-radius:16px}body:not([data-fw-global-theme]) :is(.hero h1,.intro h1){overflow-wrap:anywhere}body:not([data-fw-global-theme]) :is(.row,.actions,.toolbar){min-width:0}body:not([data-fw-global-theme]) :is(.roomcode,.room-code,.roomCode){letter-spacing:clamp(2px,1vw,5px)}}
+@media(prefers-reduced-motion:reduce){body:not([data-fw-global-theme]) :is(.mode-card,.menu-card,.upgrade){transition:none}body:not([data-fw-global-theme]) :is(.mode-card,.menu-card,.upgrade):hover{transform:none}}
+</style>
 </head>
 <body>
 <header class="top">
